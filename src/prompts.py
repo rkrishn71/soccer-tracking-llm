@@ -44,6 +44,24 @@ def _table(scene: dict) -> str:
     return "\n".join(rows)
 
 
+def _positions(scene: dict) -> str:
+    """One table for a single snapshot, or one table per snapshot for a sequence (Tier 3b)."""
+    snaps = scene.get("snapshots")
+    if not snaps:
+        return f"Positions at this moment (each player is a single point):\n{_table(scene)}"
+    n = len(snaps)
+    parts = [f"{n} snapshots of the same passage of play, in time order (each player is a single point):"]
+    for k, sn in enumerate(snaps, 1):
+        parts.append(f"\nSnapshot {k} of {n} (t = {sn['t_s']:.1f} s):\n{_table(sn)}")
+    return "\n".join(parts)
+
+
+def _intro(scene: dict) -> str:
+    n = len(scene.get("snapshots") or [])
+    return (f"You are given {n} snapshots of a football (soccer) match from tracking data." if n
+            else "You are given a snapshot of a football (soccer) match from tracking data.")
+
+
 def _options(item: Item) -> str:
     return "\n".join(f"{k}) {v}" for k, v in item.options.items())
 
@@ -65,9 +83,9 @@ def text_prompt(item: Item, style: str = "direct") -> str:
     if style not in STYLES:
         raise ValueError(f"style must be one of {STYLES}")
     s = item.scene
-    return (f"You are given a snapshot of a football (soccer) match from tracking data.\n\n"
+    return (f"{_intro(s)}\n\n"
             f"{_conventions(s)}{_rules(item)}\n\n"
-            f"Positions at this moment (each player is a single point):\n{_table(s)}\n\n"
+            f"{_positions(s)}\n\n"
             f"Question: {item.question}\n{_options(item)}\n\n"
             f"{_output_instruction(style, list(item.options))}")
 
@@ -86,8 +104,11 @@ def image_prompt(item: Item, style: str = "direct") -> str:
     s = item.scene
     L, W = s["pitch"]["length_m"], s["pitch"]["width_m"]
     arrow = "right" if s["attack_direction"] == "+x" else "left"
-    return (f"The image shows a snapshot of a football (soccer) match from tracking data, viewed from "
-            f"above. The pitch is {L:g} m by {W:g} m. Blue dots are {ATTACK} players and orange dots are "
+    n = len(s.get("snapshots") or [])
+    what = (f"{n} snapshots of the same passage of play, stacked top to bottom in time order (times are "
+            f"in each panel's title), from a football (soccer) match, viewed from above" if n
+            else "a snapshot of a football (soccer) match from tracking data, viewed from above")
+    return (f"The image shows {what}. The pitch is {L:g} m by {W:g} m. Blue dots are {ATTACK} players and orange dots are "
             f"{DEFEND} players, each labelled with a shirt number; the small black dot is the ball. "
             f"{ATTACK} is in possession and attacks towards the {arrow} (arrow above the pitch)."
             f"{_zone_note(item)}{_rules(item)}\n\n"
@@ -96,10 +117,31 @@ def image_prompt(item: Item, style: str = "direct") -> str:
 
 
 def render_scene(item: Item, path=None, dpi: int = IMG_DPI):
-    """Render the item's scene at a fixed scale. Returns the matplotlib figure; saves PNG if path."""
-    s = item.scene
+    """Render the item's scene at a fixed scale. Returns the matplotlib figure; saves PNG if path.
+
+    Single snapshot: 1050 x 720 px. Sequence (Tier 3b): one panel per snapshot, stacked vertically,
+    each panel the same size and scale (1050 x 720 px per panel)."""
+    snaps = item.scene.get("snapshots")
+    if snaps:
+        fig, axes = plt.subplots(len(snaps), 1, figsize=(IMG_SIZE_IN[0], IMG_SIZE_IN[1] * len(snaps)))
+        for k, (ax, sn) in enumerate(zip(axes, snaps), 1):
+            _draw(item, dict(item.scene, players=sn["players"], ball=sn["ball"]), ax)
+            ax.text(item.scene["pitch"]["length_m"] / 2, -1.8,
+                    f"Snapshot {k} of {len(snaps)}   (t = {sn['t_s']:.1f} s)",
+                    ha="center", va="center", fontsize=10, color=INK)
+        fig.subplots_adjust(left=0.01, right=0.99, bottom=0.005, top=0.995, hspace=0.02)
+    else:
+        fig, ax = plt.subplots(figsize=IMG_SIZE_IN)
+        _draw(item, item.scene, ax)
+        fig.subplots_adjust(left=0.01, right=0.99, bottom=0.01, top=0.99)
+    if path is not None:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(path, dpi=dpi)
+    return fig
+
+
+def _draw(item: Item, s: dict, ax):
     L, W = s["pitch"]["length_m"], s["pitch"]["width_m"]
-    fig, ax = plt.subplots(figsize=IMG_SIZE_IN)
     Pitch(pitch_type="custom", pitch_length=L, pitch_width=W, line_color=LINE,
           pitch_color="white", linewidth=1.2).draw(ax=ax)
     ox, oy = L / 2, W / 2                      # mplsoccer 'custom' origin is the bottom-left corner
@@ -123,8 +165,3 @@ def render_scene(item: Item, path=None, dpi: int = IMG_DPI):
                 arrowprops=dict(arrowstyle="-|>", color=BLUE, lw=2.5))
     ax.text(ox, W + 5.2, f"{ATTACK} attacks", color=BLUE, ha="center", fontsize=9, fontweight="bold")
     ax.set_xlim(-3, L + 3); ax.set_ylim(-3, W + 7)
-    fig.subplots_adjust(left=0.01, right=0.99, bottom=0.01, top=0.99)
-    if path is not None:
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(path, dpi=dpi)
-    return fig
