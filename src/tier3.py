@@ -30,20 +30,31 @@ MIN_PLAYERS = 20                     # a snapshot needs >= 20 players with a pos
 BLOCKS = ["high_block", "medium_block", "low_block"]
 BLOCK_OPTIONS = {"A": "High block", "B": "Medium block", "C": "Low block"}
 BLOCK_LETTER = dict(zip(BLOCKS, "ABC"))
-BLOCK_RULE = ("Definitions (out of possession): HIGH BLOCK - the defending team sets up high up the pitch, "
-              "near the opponent's goal, to press the build-up. MEDIUM BLOCK - the defending team holds a "
-              "compact shape around the middle of the pitch. LOW BLOCK - the defending team drops deep and "
-              "defends close to its own goal.")
+# Definitions follow SkillCorner's "Phases of Play CSV Specifications" (2025-02-16), in our own words (D24).
+BLOCK_RULE = ("Definitions (based on SkillCorner's Phases of Play framework): HIGH BLOCK - the ball is in the "
+              "attacking team's own third and the defending team presses it: the ball carrier is under pressure, "
+              "or the defending players are positioned, and stay, very high up the pitch. LOW BLOCK - the defending "
+              "team's last line is close to its own penalty area while the ball is in the middle or final third "
+              "(from the attacking team's point of view) and the attacking team has had settled possession for at "
+              "least 1 second. MEDIUM BLOCK - the default when neither of the above applies; it can also occur "
+              "with the ball in the attacking team's own third if the ball carrier is not under pressure, or in "
+              "the final third if the defending team's last line stays away from its penalty area.")
 
 PHASES = ["build_up", "create", "finish", "direct", "transition", "quick_break"]
 PHASE_OPTIONS = dict(zip("ABCDEF", ["Build-up", "Create", "Finish", "Direct play", "Transition", "Quick break"]))
 PHASE_LETTER = dict(zip(PHASES, "ABCDEF"))
-PHASE_RULE = ("Definitions (in possession): BUILD-UP - organised possession in the team's own third against "
-              "an opponent pressing high. CREATE - organised possession in the middle third, trying to break "
-              "through a mid block. FINISH - possession in the final third, trying to create or take a shot "
-              "against a deep block. DIRECT PLAY - a long ball forward that bypasses midfield. TRANSITION - "
-              "possession has just been won and the opponent is not yet organised. QUICK BREAK - a fast "
-              "counter-attack straight towards goal after winning the ball.")
+PHASE_RULE = ("Definitions (based on SkillCorner's Phases of Play framework): BUILD-UP - the ball is in the "
+              "team's own third, with the ball carrier under pressure or the opponents positioned very high. "
+              "CREATE - the default: settled possession, typically around the middle third (also possible in the "
+              "own third without pressure, or in the final third if the opponent's last line stays away from its "
+              "penalty area). FINISH - the ball is in the middle or final third with the opponent's defensive line "
+              "close to its penalty area, after at least 1 second of settled possession. DIRECT PLAY - starts with "
+              "a long forward pass (at least 32 m along the length of the pitch) played from the team's own half, "
+              "not a switch of play, and lasts until it is received. TRANSITION - starts when the team wins the "
+              "ball back in its OWN half, followed by rapid progression up the pitch. QUICK BREAK - starts when "
+              "the team wins the ball back in the OPPONENT'S half, followed by rapid progression up the pitch.")
+
+TIER3_VERSION = "v1"          # v0 (pilot 2) used paraphrased definitions and 10/50/90% snapshots
 
 BALL_THIRD_BLOCK = {"own": "high_block", "middle": "medium_block", "final": "low_block"}
 BALL_THIRD_PHASE = {"own": "build_up", "middle": "create", "final": "finish"}
@@ -105,6 +116,7 @@ def block_item(ph, *, decimals: int = DECIMALS) -> Item | None:
                     "phase_duration_s": float(ph.duration),
                     "orange_length_m": _team_extent(scene, DEFEND, "x"),
                     "orange_deepest_x": _deepest(scene)},
+        bank_version=TIER3_VERSION,
         provenance={"labels": hidden, "phase_key": ph.phase_key, "skillcorner_label": label,
                     "phase_frames": [int(ph.frame_start), int(ph.frame_end)], "snapshot_frames": [mid],
                     "orientation": "attack_right", "decimals": decimals, "include_extrapolated": True,
@@ -112,8 +124,9 @@ def block_item(ph, *, decimals: int = DECIMALS) -> Item | None:
     )
 
 
-def phase_item(ph, *, decimals: int = DECIMALS, fractions=(0.1, 0.5, 0.9)) -> Item | None:
-    """3b: three snapshots at 10%, 50% and 90% of the phase (avoids the boundary frames)."""
+def phase_item(ph, *, decimals: int = DECIMALS, fractions=(0.0, 0.5, 0.9)) -> Item | None:
+    """3b: three snapshots at the start, middle and 90% of the phase. The start matters: transition vs
+    quick break is defined by WHERE possession was won, and direct play by the long pass (D24)."""
     s, e = int(ph.frame_start), int(ph.frame_end)
     frames = [int(round(s + f * (e - s))) for f in fractions]
     snaps, hidden_all = [], {}
@@ -133,14 +146,15 @@ def phase_item(ph, *, decimals: int = DECIMALS, fractions=(0.1, 0.5, 0.9)) -> It
         item_id=make_item_id("t3-phase", ph.match, ph.phase_index),
         tier=3, question_type="attacking_phase", source="skillcorner", match_id=str(ph.match),
         period=int(ph.period), frame_id=frames[1], scene=scene,
-        question=(f"{ATTACK} has the ball. Looking at how play develops across the three snapshots, "
-                  f"which phase of play is {ATTACK} in?"),
+        question=(f"{ATTACK} has the ball. Snapshot 1 is the start of this phase of play; snapshots 2 and 3 show "
+                  f"how it develops. Which phase of play is {ATTACK} in?"),
         options=dict(PHASE_OPTIONS), answer=PHASE_LETTER[label], answer_value=label,
         difficulty={"ball_third": third,
                     # only build-up / create / finish are defined by location; None for the others
                     "agrees_with_ball_third_rule": (BALL_THIRD_PHASE.get(third) == label
                                                     if label in BALL_THIRD_PHASE.values() else None),
                     "phase_duration_s": float(ph.duration)},
+        bank_version=TIER3_VERSION,
         provenance={"labels": hidden_all, "phase_key": ph.phase_key, "skillcorner_label": label,
                     "phase_frames": [s, e], "snapshot_frames": frames,
                     "orientation": "attack_right", "decimals": decimals, "include_extrapolated": True,
